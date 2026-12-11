@@ -414,17 +414,33 @@
               ${DB.votes[n.id] ? `<span class="badge">${SVG.check} Ya votó</span>` : `<span class="badge muted">Pendiente</span>`}
             </button>`).join("")}
         </div>
+        <div class="confirm-bar" data-bar>
+          <div class="cb-info" data-info><span class="cb-hint">Toca tu nombre para elegirte</span></div>
+          <button class="btn gold" data-act="confirm-who" disabled>Continuar</button>
+        </div>
       </section>`;
       bindTilt(app);
+      let chosen = null;
+      const bar = $("[data-bar]", app), info = $("[data-info]", app), go = $("[data-act=confirm-who]", app);
       $$("[data-who]", app).forEach((b) => b.addEventListener("click", () => {
-        voter = b.dataset.who;
+        chosen = b.dataset.who;
+        $$("[data-who]", app).forEach((x) => x.classList.toggle("sel", x === b));
+        const n = byId[chosen];
+        info.innerHTML = `${portrait(n, "xs")}<span><small>Vas a votar como</small><b>${esc(n.name)}</b></span>`;
+        go.disabled = false;
+        go.textContent = "Sí, soy yo";
+        bar.classList.add("ready");
+      }));
+      go.addEventListener("click", () => {
+        if (!chosen) return;
+        voter = chosen;
         localStorage.setItem("premios-voter", voter);
         loadDraft();
         if (DB.votes[voter]) { renderReview(true); return; }
         idx = CATS.findIndex((c) => !draft[c.id]);
         if (idx < 0) idx = 0;
         renderBallot(1);
-      }));
+      });
     }
 
     function renderBallot(dir = 1) {
@@ -446,12 +462,17 @@
           <p class="lead">${esc(c.desc)}</p>
           <div class="opt-grid">
             ${options().map((n, i) => `
-              <button class="opt ${draft[c.id] === n.id ? "sel" : ""}" data-pick="${n.id}" style="--d:${120 + i * 60}ms">
+              <button class="opt ${draft[c.id] === n.id ? "sel voted" : ""}" data-pick="${n.id}" style="--d:${120 + i * 60}ms">
                 ${portrait(n, "md")}
                 <span class="opt-name">${esc(n.name)}</span>
                 <span class="opt-check">${SVG.check}</span>
               </button>`).join("")}
           </div>
+        </div>
+
+        <div class="confirm-bar" data-bar>
+          <div class="cb-info" data-info></div>
+          <button class="btn gold" data-act="confirm"></button>
         </div>
 
         <div class="ballot-nav">
@@ -462,19 +483,44 @@
         </div>
       </section>`;
 
+      /* Tocar solo selecciona; el voto cuenta al pulsar "Confirmar voto". */
+      let pending = draft[c.id] || null;
+      const bar = $("[data-bar]", app), info = $("[data-info]", app), confirmBtn = $("[data-act=confirm]", app);
+      const advance = () => {
+        const nextIdx = CATS.findIndex((cc, i) => i > idx && !draft[cc.id]);
+        const anyLeft = CATS.findIndex((cc) => !draft[cc.id]);
+        if (nextIdx >= 0) { idx = nextIdx; renderBallot(1); }
+        else if (anyLeft >= 0) { idx = anyLeft; renderBallot(1); }
+        else renderReview();
+      };
+      const paintBar = () => {
+        const n = byId[pending];
+        const done = pending && draft[c.id] === pending;
+        bar.classList.toggle("ready", !!pending && !done);
+        bar.classList.toggle("done", !!done);
+        info.innerHTML = !n
+          ? `<span class="cb-hint">Toca a un nominado para elegirlo</span>`
+          : `${portrait(n, "xs")}<span><small>${done ? "Tu voto" : draft[c.id] ? "Cambiar voto a" : "Vas a votar por"}</small><b>${esc(n.name)}</b></span>`;
+        confirmBtn.disabled = !n;
+        confirmBtn.innerHTML = done ? `${SVG.check} Confirmado · Seguir` : "Confirmar voto";
+      };
+      paintBar();
       $$("[data-pick]", app).forEach((b) => b.addEventListener("click", () => {
-        draft[c.id] = b.dataset.pick;
-        saveDraft();
-        $$("[data-pick]", app).forEach((x) => x.classList.toggle("sel", x === b));
-        b.classList.add("pop");
-        setTimeout(() => {
-          const nextIdx = CATS.findIndex((cc, i) => i > idx && !draft[cc.id]);
-          const anyLeft = CATS.findIndex((cc) => !draft[cc.id]);
-          if (nextIdx >= 0) { idx = nextIdx; renderBallot(1); }
-          else if (anyLeft >= 0) { idx = anyLeft; renderBallot(1); }
-          else renderReview();
-        }, 420);
+        pending = b.dataset.pick;
+        $$("[data-pick]", app).forEach((x) => { x.classList.toggle("sel", x === b); x.classList.toggle("voted", x === b && draft[c.id] === pending); });
+        paintBar();
       }));
+      confirmBtn.addEventListener("click", () => {
+        if (!pending) return;
+        if (draft[c.id] === pending) { advance(); return; }
+        draft[c.id] = pending;
+        saveDraft();
+        const b = $(`[data-pick="${pending}"]`, app);
+        if (b) { b.classList.add("voted", "pop"); }
+        paintBar();
+        confirmBtn.disabled = true;
+        setTimeout(advance, 650);
+      });
       $$("[data-go]", app).forEach((b) => b.addEventListener("click", () => { const to = +b.dataset.go; const d = to >= idx ? 1 : -1; idx = to; renderBallot(d); }));
       $("[data-act=who]", app).addEventListener("click", renderWho);
       const prev = $("[data-act=prev]", app);
