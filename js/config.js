@@ -75,5 +75,48 @@ window.AWARDS_CONFIG = {
       desc: "A la billetera que sostuvo al grupo. Sin sus aportes, esta ceremonia no existiría. Literal." },
     { id: "amigo",        group: "honor",       title: "Amigo del Año", grand: true,
       desc: "El premio mayor. Para quien estuvo en todas: las buenas, las malas y las que mejor no contamos." }
-  ]
+  ],
+
+  /* =========================================================
+     PRESENTACIÓN EXTRA: CLASH ROYALE (sin votación)
+     El presentador elige al ganador de cada premio en su ventana.
+     players: ids de los nominados que jugaron (vacío = todos).
+     place: 1, 2 o 3 = premio de podio (sale con coronas).
+     Para quitar un premio, bórralo de la lista; también se puede
+     saltar en vivo con el botón "Saltar premio".
+     ========================================================= */
+  clash: {
+    title: "Pijubix Clash Royale",
+    subtitle: "Premios de los torneos en casa",
+    tournaments: [
+      { id: "pijubix", name: "Torneo Pijubix", arena: "Arena Pijubix", side: "blue", players: [],
+        desc: "El torneo de la casa. Sin piedad, sin revancha y con el control en la mano equivocada.",
+        awards: [
+          { id: "pjx-emote", title: "Rey del Emote",
+            desc: "Para quien mandó más emotes en el peor momento posible. Toxicidad de nivel profesional." },
+          { id: "pjx-jugada", title: "Mejor Jugada",
+            desc: "La jugada que hizo gritar a toda la sala. Defensa imposible, torre en un hilo o hechizo perfecto." },
+          { id: "pjx-3", title: "Tercer Lugar", place: 3,
+            desc: "Se quedó a las puertas de la final, pero se lleva su corona de bronce." },
+          { id: "pjx-2", title: "Subcampeón", place: 2,
+            desc: "Llegó a la final. Le faltó una corona. Le sobró orgullo." },
+          { id: "pjx-1", title: "Campeón del Torneo Pijubix", place: 1, grand: true,
+            desc: "El mejor jugador del Torneo Pijubix. Tres coronas, cero excusas." }
+        ] },
+      { id: "crl", name: "CRL", arena: "Arena CRL", side: "red", players: [],
+        desc: "La liga de la casa. Más seria, más tensa y con más gritos que el Torneo Pijubix.",
+        awards: [
+          { id: "crl-ragequit", title: "Ragequit de Oro",
+            desc: "Para quien perdió con más dignidad… mentira: para quien soltó el control y se fue a la cocina." },
+          { id: "crl-mazo", title: "Mazo Más Feo",
+            desc: "El mazo que nadie entendía y que aun así ganó partidas. Una ofensa al juego." },
+          { id: "crl-3", title: "Tercer Lugar CRL", place: 3,
+            desc: "Bronce en la CRL. Un lugar en el podio y una historia que contar." },
+          { id: "crl-2", title: "Subcampeón CRL", place: 2,
+            desc: "Plata en la CRL. Estuvo a una corona de la gloria." },
+          { id: "crl-1", title: "Campeón de la CRL", place: 1, grand: true,
+            desc: "El rey de la CRL. El mejor jugador de Clash Royale de la casa, hasta que alguien le gane." }
+        ] }
+    ]
+  }
 };

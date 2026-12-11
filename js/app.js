@@ -102,7 +102,18 @@
   }
 
   /* ---------------- Datos ---------------- */
-  let DB = { votes: {}, state: { phase: "voting", revealed: [] } };
+  let DB = { votes: {}, state: { phase: "voting", revealed: [] }, clash: { picks: {} } };
+
+  // Ganadores de Clash Royale: { premioId: [ids] } o "skip" si se saltó
+  function normClash(c) {
+    const picks = (c && c.picks) || {};
+    const out = {};
+    Object.keys(picks).forEach((k) => {
+      const v = picks[k];
+      out[k] = v === "skip" ? "skip" : Array.isArray(v) ? v.filter(Boolean) : v && typeof v === "object" ? Object.values(v).filter(Boolean) : [];
+    });
+    return { picks: out };
+  }
 
   function normState(s) {
     s = Object.assign({ phase: "voting", revealed: [] }, s || {});
@@ -111,8 +122,8 @@
     return s;
   }
   async function refresh() {
-    const [votes, state] = await Promise.all([Store.get("votes"), Store.get("state")]);
-    DB = { votes: votes || {}, state: normState(state) };
+    const [votes, state, clash] = await Promise.all([Store.get("votes"), Store.get("state"), Store.get("clash")]);
+    DB = { votes: votes || {}, state: normState(state), clash: normClash(clash) };
     return DB;
   }
   async function saveState() { await Store.put("state", DB.state); }
@@ -665,6 +676,7 @@
           </div>
         </div>
         ${done.length < NOMS.length ? `<a class="btn gold" href="#/votar">Votar ahora</a>` : ""}
+        ${clashHall()}
       </section>`;
       return;
     }
@@ -709,6 +721,7 @@
           </article>`;
         }).join("")}
       </div>
+      ${clashHall()}
     </section>`;
     observeReveals(app);
     if (fresh.length) {
@@ -790,6 +803,25 @@
         </div>
       </div>
 
+      ${CL ? (() => {
+        const done = CL_AWARDS.filter((a) => clPick(a.id).length).length;
+        return `
+      <div class="adm-card wide clash-card">
+        <div class="clash-card-grid">
+          <div>
+            <h3>${CLSVG.crown("gold")}Clash Royale</h3>
+            <div class="turnout-num"><b>${done}</b> / ${CL_AWARDS.length}<small>premios entregados</small></div>
+            <p class="hint">Presentación extra, sin votos: ${listJoin(CL.tournaments.map((t) => esc(t.name)))}. Tú eliges al ganador de cada premio en la ventana del presentador y en la pantalla sale con cofre, coronas y su foto. Teclas 1–${NOMS.length} en la pantalla también eligen.</p>
+          </div>
+          <div class="clash-card-btns">
+            <button class="btn gold lg" data-a="clash-notes">${done && done < CL_AWARDS.length ? "Continuar" : done ? "Repetir" : "Iniciar"} con modo presentador</button>
+            <button class="btn ghost" data-a="clash">Solo la pantalla, sin notas</button>
+            <button class="btn ghost sm" data-a="clash-reset">Borrar ganadores de Clash</button>
+          </div>
+        </div>
+      </div>`;
+      })() : ""}
+
       <div class="adm-card wide">
         <div class="row between">
           <h3>Categorías</h3>
@@ -841,6 +873,21 @@
     };
     on("[data-a=ceremony]", () => startCeremony(false));
     on("[data-a=ceremony-notes]", () => startCeremony(true));
+    const startClash = async (withNotes) => {
+      Sfx.unlock();
+      try { await refresh(); } catch (e) {}
+      Clash.open();
+      if (withNotes) {
+        const w = window.open(location.pathname + location.search + "#/clash-presentador", "pijubix-clash-presentador", "width=1180,height=800");
+        if (!w) toast("El navegador bloqueó la ventana de notas. Ábrela a mano: misma página + #/clash-presentador");
+      }
+    };
+    on("[data-a=clash]", () => startClash(false));
+    on("[data-a=clash-notes]", () => startClash(true));
+    on("[data-a=clash-reset]", async () => {
+      if (!(await ask("Borrar ganadores de Clash", "Se borran los ganadores elegidos en la presentación de Clash Royale. Los votos de los Pijubix Awards no se tocan.", "Borrar", true))) return;
+      await act(async () => { await Store.del("clash"); DB.clash = { picks: {} }; }, "Ganadores de Clash borrados.");
+    });
     on("[data-a=revealAll]", async () => {
       if (!(await ask("¿Revelar todo?", "Todos los ganadores aparecerán de una vez en la página de resultados.", "Revelar todo"))) return;
       mutate((s) => { s.phase = "closed"; s.revealed = CATS.map((c) => c.id); }, "Todos los sobres abiertos.");
@@ -1075,6 +1122,7 @@
       this.busy = false;
       this.active = true;
       this.t0 = Date.now();
+      this.el.classList.remove("clash");
       this.el.hidden = false;
       document.body.classList.add("locked");
       if (document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().catch(() => {});
@@ -1411,8 +1459,11 @@
 
   addEventListener("keydown", (e) => {
     if (!document.body.classList.contains("presenter-mode")) return;
-    if (NEXT_KEYS.includes(e.key)) { e.preventDefault(); Show.send({ t: "cmd", cmd: "next" }); }
-    else if (PREV_KEYS.includes(e.key)) { e.preventDefault(); Show.send({ t: "cmd", cmd: "prev" }); }
+    if (e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) && e.key !== "PageDown" && e.key !== "PageUp") return;
+    const ch = location.hash.startsWith("#/clash") ? ClashCh : Show;
+    if (NEXT_KEYS.includes(e.key)) { e.preventDefault(); ch.send({ t: "cmd", cmd: "next" }); }
+    else if (PREV_KEYS.includes(e.key)) { e.preventDefault(); ch.send({ t: "cmd", cmd: "prev" }); }
+    else if (ch === ClashCh && /^[1-9]$/.test(e.key) && clashPresPick) clashPresPick(+e.key - 1);
   });
 
   Show.listen((m) => {
@@ -1420,6 +1471,591 @@
     if (m.t === "cmd" && Ceremony.active) Ceremony.command(m.cmd);
     else if (m.t === "hello" && Ceremony.active) Ceremony.broadcast();
     else if ((m.t === "state" || m.t === "closed") && presenterUpdate) presenterUpdate(m);
+  });
+
+  /* =======================================================
+     CLASH ROYALE · presentación extra, sin votos.
+     El presentador elige al ganador desde su ventana.
+     Dibujos propios (coronas, torres, cofre, elixir): nada
+     del juego original, solo inspirados en su estilo.
+     ======================================================= */
+  const CL = C.clash && C.clash.tournaments && C.clash.tournaments.length ? C.clash : null;
+  const CL_AWARDS = CL ? CL.tournaments.flatMap((t) => (t.awards || []).map((a) => Object.assign({ t }, a))) : [];
+  const PLACE = { 1: { label: "Campeón", metal: "gold" }, 2: { label: "Subcampeón", metal: "silver" }, 3: { label: "Tercer lugar", metal: "bronze" } };
+  const clSide = (t) => (t && t.side === "red" ? "red" : "blue");
+  const clPlayers = (t) => (t && t.players && t.players.length ? t.players.map((id) => byId[id]).filter(Boolean) : NOMS);
+  const clPick = (aid) => { const v = DB.clash.picks[aid]; return Array.isArray(v) ? v.filter((id) => byId[id]) : []; };
+  const clCrownsFor = (a) => (a.place ? 4 - a.place : 1);           // 1.º = 3 coronas, 2.º = 2, 3.º y especiales = 1
+  const clMetal = (a, t) => (a.place ? PLACE[a.place].metal : clSide(t));
+  function clCrownTally(picks) {
+    const m = {};
+    NOMS.forEach((n) => (m[n.id] = 0));
+    CL_AWARDS.forEach((a) => { const v = picks[a.id]; if (Array.isArray(v)) v.forEach((id) => { if (id in m) m[id] += clCrownsFor(a); }); });
+    const ranking = NOMS.slice().sort((a, b) => m[b.id] - m[a.id]);
+    const best = ranking.length ? m[ranking[0].id] : 0;
+    return { m, best, kings: best > 0 ? ranking.filter((n) => m[n.id] === best) : [] };
+  }
+
+  const CLSVG = {
+    crown(metal = "gold", cls = "") {
+      const g = {
+        gold: ["#fff6b8", "#f7bd1d", "#a8650a"], silver: ["#ffffff", "#c3cddb", "#66748a"], bronze: ["#ffd8b0", "#cf8546", "#723f15"],
+        blue: ["#d9f1ff", "#46a3ff", "#1a4fb0"], red: ["#ffd9dc", "#ff5262", "#a3122a"]
+      }[metal] || ["#fff6b8", "#f7bd1d", "#a8650a"];
+      const id = "clg-" + metal;
+      return `<svg class="cl-crown ${cls}" viewBox="0 0 64 54" aria-hidden="true"><defs><linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${g[0]}"/><stop offset=".55" stop-color="${g[1]}"/><stop offset="1" stop-color="${g[2]}"/></linearGradient></defs><path d="M8 41 L5 16 L19 27 L32 8 L45 27 L59 16 L56 41 Z" fill="url(#${id})" stroke="#24170a" stroke-width="3" stroke-linejoin="round"/><rect x="6" y="40" width="52" height="10" rx="3" fill="url(#${id})" stroke="#24170a" stroke-width="3"/><circle cx="5" cy="15" r="4" fill="url(#${id})" stroke="#24170a" stroke-width="2.5"/><circle cx="32" cy="7" r="4.6" fill="url(#${id})" stroke="#24170a" stroke-width="2.5"/><circle cx="59" cy="15" r="4" fill="url(#${id})" stroke="#24170a" stroke-width="2.5"/><path d="M32 25 l5.5 6.5 -5.5 6.5 -5.5 -6.5z" fill="#e8355a" stroke="#24170a" stroke-width="2"/><path d="M13 36 Q32 31 51 36" fill="none" stroke="#fff" stroke-opacity=".5" stroke-width="2" stroke-linecap="round"/></svg>`;
+    },
+    tower(side = "blue", king = false) {
+      const c = side === "red" ? ["#ff6170", "#a3122a"] : ["#52adff", "#1a4fb0"];
+      const merlons = [12, 33, 54, 75].map((x) => `<rect x="${x}" y="36" width="13" height="17" rx="2" fill="url(#cl-stone)" stroke="#1d1a16" stroke-width="3"/>`).join("");
+      const top = king
+        ? `<g transform="translate(27 2) scale(.72)"><path d="M8 41 L5 16 L19 27 L32 8 L45 27 L59 16 L56 41 Z" fill="#f7bd1d" stroke="#24170a" stroke-width="4" stroke-linejoin="round"/><rect x="6" y="38" width="52" height="8" rx="3" fill="#d99a10" stroke="#24170a" stroke-width="4"/></g>`
+        : `<path d="M50 38 V6" stroke="#3a2a12" stroke-width="3"/><path d="M51 6 L74 13 L51 21 Z" fill="${c[0]}" stroke="#1d1a16" stroke-width="2.5" stroke-linejoin="round"/>`;
+      return `<svg class="cl-tower ${king ? "king" : ""}" viewBox="0 0 100 150" aria-hidden="true"><defs><linearGradient id="cl-stone" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#7d7a74"/><stop offset=".5" stop-color="#c8c2b6"/><stop offset="1" stop-color="#66625c"/></linearGradient></defs><path d="M18 150 L24 62 H76 L82 150 Z" fill="url(#cl-stone)" stroke="#1d1a16" stroke-width="3"/><path d="M24 86 H76 M22 110 H78 M20 132 H80 M40 62 V86 M60 86 V110 M40 110 V132 M60 132 V150" stroke="#1d1a16" stroke-opacity=".35" stroke-width="2"/><rect x="12" y="50" width="76" height="16" rx="2" fill="url(#cl-stone)" stroke="#1d1a16" stroke-width="3"/>${merlons}<path d="M38 68 H62 V97 L50 89 L38 97 Z" fill="${c[0]}" stroke="#1d1a16" stroke-width="3" stroke-linejoin="round"/><path d="M38 68 H62 V74 H38 Z" fill="${c[1]}"/>${top}</svg>`;
+    },
+    elixir: `<svg class="cl-elixir" viewBox="0 0 40 52" aria-hidden="true"><defs><radialGradient id="cl-elx" cx=".35" cy=".4" r=".8"><stop offset="0" stop-color="#ffd2ff"/><stop offset=".45" stop-color="#d23be6"/><stop offset="1" stop-color="#5d0c7a"/></radialGradient></defs><path d="M20 2 C28 16 37 26 37 34 A17 17 0 0 1 3 34 C3 26 12 16 20 2Z" fill="url(#cl-elx)" stroke="#2b0638" stroke-width="2.5"/><ellipse cx="13" cy="31" rx="3.6" ry="7" fill="#fff" opacity=".55" transform="rotate(20 13 31)"/></svg>`,
+    chest: `<svg class="cl-chest" viewBox="0 0 160 130" aria-hidden="true"><defs><linearGradient id="cl-wood" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#cf8540"/><stop offset="1" stop-color="#6b3510"/></linearGradient><linearGradient id="cl-trim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff3a8"/><stop offset=".5" stop-color="#f7bd1d"/><stop offset="1" stop-color="#a8650a"/></linearGradient></defs><rect x="14" y="58" width="132" height="62" rx="6" fill="url(#cl-wood)" stroke="#2a1505" stroke-width="4"/><path d="M30 78 H130 M30 98 H130" stroke="#2a1505" stroke-opacity=".3" stroke-width="3"/><rect x="14" y="58" width="132" height="12" fill="url(#cl-trim)" stroke="#2a1505" stroke-width="3"/><rect x="70" y="58" width="20" height="62" fill="url(#cl-trim)" stroke="#2a1505" stroke-width="3"/><g class="cl-chest-lid"><path d="M14 58 Q14 14 80 14 Q146 14 146 58 Z" fill="url(#cl-wood)" stroke="#2a1505" stroke-width="4" stroke-linejoin="round"/><path d="M20 56 Q20 20 80 20 Q140 20 140 56" fill="none" stroke="url(#cl-trim)" stroke-width="7"/><rect x="70" y="16" width="20" height="42" fill="url(#cl-trim)" stroke="#2a1505" stroke-width="3"/></g><rect x="67" y="70" width="26" height="28" rx="5" fill="#ffe27a" stroke="#2a1505" stroke-width="3"/><circle cx="80" cy="81" r="4" fill="#2a1505"/><path d="M80 83 v9" stroke="#2a1505" stroke-width="4" stroke-linecap="round"/></svg>`
+  };
+
+  // Carta del jugador (marco de color, foto adentro)
+  const clCard = (n, frame = "blue", cls = "") =>
+    `<div class="cl-card ${frame} ${cls}"><div class="cl-card-img">${n.photo ? `<img src="${esc(n.photo)}" alt="${esc(n.name)}">` : `<span>${esc(initials(n.name))}</span>`}</div></div>`;
+
+  function clFloat(n = 14) {
+    const r = rnd(11);
+    return Array.from({ length: n }, (_, i) =>
+      `<b style="--x:${(r() * 100).toFixed(1)}%;--s:${(18 + r() * 26).toFixed(0)}px;--d:${(-r() * 18).toFixed(2)}s;--t:${(13 + r() * 10).toFixed(1)}s;--o:${(0.25 + r() * 0.35).toFixed(2)}">${i % 3 === 0 ? CLSVG.elixir : CLSVG.crown("gold")}</b>`).join("");
+  }
+  // Fondo: arena con pasto, río, puentes y torres azul vs roja
+  const clArena = () => `
+    <div class="cl-arena" aria-hidden="true">
+      <div class="cl-floor"><div class="cl-river"><i></i><i></i></div></div>
+      <div class="cl-shade"></div>
+      <div class="cl-towers left">${CLSVG.tower("blue", true)}${CLSVG.tower("blue")}</div>
+      <div class="cl-towers right">${CLSVG.tower("red")}${CLSVG.tower("red", true)}</div>
+      <div class="cl-float">${clFloat()}</div>
+    </div>`;
+
+  // Salón de la fama (para resultados y el cierre)
+  function clHallGrid(picks, withPhotos) {
+    return `<div class="cl-hall">${CL.tournaments.map((t) => `
+      <div class="cl-hall-col ${clSide(t)}">
+        <h3>${esc(t.name)}</h3>
+        ${(t.awards || []).map((aw) => {
+          const v = picks[aw.id];
+          const ws = Array.isArray(v) ? v.map((id) => byId[id]).filter(Boolean) : [];
+          return `<div class="cl-hall-row ${ws.length ? "" : "empty"}">${CLSVG.crown(clMetal(aw, t))}<span>${esc(aw.title)}</span><b>${ws.length ? ws.map((n) => `<i>${withPhotos ? portrait(n, "xs", true) : ""}${esc(n.name)}</i>`).join("") : v === "skip" ? "Sin entregar" : "Por revelar"}</b></div>`;
+        }).join("")}
+      </div>`).join("")}</div>`;
+  }
+  function clashHall() {
+    if (!CL || !CL_AWARDS.some((a) => clPick(a.id).length)) return "";
+    const { kings, best } = clCrownTally(DB.clash.picks);
+    return `
+      <section class="cl-results">
+        <span class="kicker">Presentación extra · Torneos en casa</span>
+        <h2 class="cl-results-title">${CLSVG.crown("gold")}Clash <em>Royale</em></h2>
+        ${kings.length ? `<p class="lead">Más coronas: <b>${listJoin(kings.map((n) => esc(n.name)))}</b> · ${best} ${best === 1 ? "corona" : "coronas"}</p>` : ""}
+        ${clHallGrid(DB.clash.picks, true)}
+      </section>`;
+  }
+
+  // Corona: campanita brillante (una por corona que aparece)
+  Sfx.crown = function (delay = 0, i = 0) {
+    if (!this.ok()) return;
+    const t = this.t0() + delay;
+    const f = [987.77, 1174.66, 1318.51][i % 3];
+    this.tone(t, f, 0.8, { type: "triangle", gain: 0.2 });
+    this.tone(t, f * 2.01, 0.45, { gain: 0.07 });
+    this.noise(t, 0.18, { type: "highpass", f: 6000, gain: 0.12 });
+  };
+
+  const ClashCh = {
+    ch: "BroadcastChannel" in window ? new BroadcastChannel("pijubix-clash") : null,
+    send(msg) { if (this.ch) this.ch.postMessage(msg); },
+    listen(fn) { if (this.ch) this.ch.addEventListener("message", (e) => fn(e.data)); }
+  };
+
+  /* Pantalla proyectada de Clash (la que ve el público) */
+  const Clash = {
+    el: $("#ceremony"),
+    active: false,
+    open() {
+      if (!CL) return toast("No hay torneos de Clash en config.js");
+      Sfx.unlock();
+      const picks = DB.clash.picks;
+      const pending = CL_AWARDS.filter((a) => !(a.id in picks));
+      this.resumed = pending.length > 0 && pending.length < CL_AWARDS.length;
+      const ids = (pending.length ? pending : CL_AWARDS).map((a) => a.id);
+      this.steps = [{ type: "welcome" }];
+      CL.tournaments.forEach((t) => {
+        const aw = CL_AWARDS.filter((a) => a.t === t && ids.includes(a.id));
+        if (!aw.length) return;
+        this.steps.push({ type: "tourney", t });
+        aw.forEach((a) => this.steps.push({ type: "award", t, a }));
+      });
+      this.steps.push({ type: "finale" });
+      this.awardCount = ids.length;
+      this.picks = JSON.parse(JSON.stringify(picks));
+      this.k = 0;
+      this.phase = "welcome";
+      this.busy = false;
+      this.need = false;
+      this.active = true;
+      this.t0 = Date.now();
+      this.el.classList.add("clash");
+      this.el.hidden = false;
+      document.body.classList.add("locked");
+      if (document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().catch(() => {});
+      this.onKey = (e) => {
+        if (e.key === "Escape") return this.close();
+        if (NEXT_KEYS.includes(e.key)) { e.preventDefault(); this.next(); }
+        else if (PREV_KEYS.includes(e.key)) { e.preventDefault(); this.prev(); }
+        else if (/^[1-9]$/.test(e.key)) {
+          const s = this.step();
+          const p = s.type === "award" ? clPlayers(s.t)[+e.key - 1] : null;
+          if (p) this.pick(p.id, false);
+        }
+      };
+      addEventListener("keydown", this.onKey);
+      this.render();
+      this.fx();
+    },
+    close() {
+      if (!this.active) return;
+      this.active = false;
+      Voice.stop();
+      this.el.hidden = true;
+      this.el.innerHTML = "";
+      this.el.classList.remove("clash");
+      document.body.classList.remove("locked");
+      removeEventListener("keydown", this.onKey);
+      if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(() => {});
+      ClashCh.send({ t: "closed" });
+      if (location.hash.startsWith("#/admin")) renderAdmin();
+    },
+    step() { return this.steps[this.k]; },
+    award() { const s = this.step(); return s && s.type === "award" ? s.a : null; },
+    cur() { const a = this.award(); const v = a && this.picks[a.id]; return Array.isArray(v) ? v.filter((id) => byId[id]) : []; },
+    enterStep() {
+      const s = this.step();
+      this.need = false;
+      this.phase = s.type === "award" ? "intro" : s.type;
+    },
+    command(m) {
+      if (!this.active) return;
+      const cmd = m.cmd;
+      if (cmd === "next") this.next();
+      else if (cmd === "prev") this.prev();
+      else if (cmd === "close") this.close();
+      else if (cmd === "pick") this.pick(m.id, !!m.add);
+      else if (cmd === "clear") this.clear();
+      else if (cmd === "skip") this.skip();
+      else if (cmd === "sfx" || cmd === "voice") {
+        Sfx.unlock();
+        if (cmd === "sfx") Sfx.set("on", !Sfx.on); else Sfx.set("voice", !Sfx.voice);
+        this.tools();
+        this.broadcast();
+      }
+    },
+    next() {
+      if (this.busy) return;
+      const s = this.step();
+      if (s.type === "award") {
+        if (this.phase === "intro") this.phase = "players";
+        else if (this.phase === "players") {
+          if (!this.cur().length) { this.need = true; this.status(); this.broadcast(); return; }
+          this.phase = "drum";
+          this.render();
+          this.fx();
+          return this.drum();
+        } else if (this.phase === "winner") { this.k++; this.enterStep(); }
+      } else if (s.type === "finale") return this.close();
+      else { this.k++; this.enterStep(); }
+      this.render();
+      this.fx();
+    },
+    prev() {
+      if (this.busy) return;
+      const s = this.step();
+      if (s.type === "award" && this.phase === "players") this.phase = "intro";
+      else if (s.type === "award" && this.phase === "winner") this.phase = "players";
+      else if (this.k > 0) {
+        this.k--;
+        const p = this.step();
+        this.phase = p.type === "award" ? (this.cur().length ? "winner" : "intro") : p.type;
+      } else return;
+      this.need = false;
+      Voice.stop();
+      this.render();
+    },
+    async save(aid) {
+      const v = this.picks[aid];
+      try {
+        if (v === "skip" || (Array.isArray(v) && v.length)) { await Store.put("clash/picks/" + aid, v); DB.clash.picks[aid] = v; }
+        else { await Store.del("clash/picks/" + aid); delete DB.clash.picks[aid]; }
+      } catch (e) { toast("Error al guardar: " + e.message); }
+    },
+    pick(id, add) {
+      const a = this.award();
+      if (!a || !byId[id] || this.busy || !["intro", "players", "winner"].includes(this.phase)) return;
+      let cur = this.cur().slice();
+      if (add) { const i = cur.indexOf(id); if (i >= 0) cur.splice(i, 1); else cur.push(id); }
+      else cur = [id];
+      this.picks[a.id] = cur;
+      this.need = false;
+      if (this.phase === "winner") {
+        this.save(a.id);
+        if (!cur.length) this.phase = "players";
+        this.render();
+        if (cur.length) this.fx();
+        return;
+      }
+      this.status();
+      this.broadcast();
+    },
+    clear() {
+      const a = this.award();
+      if (!a || this.busy) return;
+      this.picks[a.id] = [];
+      if (this.phase === "winner") { this.phase = "players"; this.save(a.id); this.render(); return; }
+      if (a.id in DB.clash.picks) this.save(a.id);
+      this.status();
+      this.broadcast();
+    },
+    skip() {
+      const a = this.award();
+      if (!a || this.busy) return;
+      this.picks[a.id] = "skip";
+      this.save(a.id);
+      this.k++;
+      this.enterStep();
+      this.render();
+      this.fx();
+    },
+    async drum() {
+      this.busy = true;
+      this.broadcast();
+      const a = this.award();
+      const wait = sleep(3000);
+      await this.save(a.id);
+      await wait;
+      if (!this.active) return;
+      this.busy = false;
+      this.phase = "winner";
+      this.render();
+      this.fx();
+    },
+    fx() {
+      const s = this.step(), a = this.award();
+      if (this.phase === "welcome") {
+        Sfx.fanfare(true);
+        Voice.say(this.resumed ? `Continuamos con ${CL.title}` : `Bienvenidos a ${CL.title}`, { delay: 2400 });
+      } else if (this.phase === "tourney") {
+        Sfx.whoosh();
+        Voice.say(`${s.t.name}.`, { delay: 1000 });
+      } else if (this.phase === "intro") {
+        Sfx.whoosh();
+        Voice.say(`${a.title}.`, { delay: 1000 });
+      } else if (this.phase === "players") {
+        clPlayers(s.t).forEach((n, i) => Sfx.chime((300 + i * 200) / 1000, i));
+        Voice.say("Los jugadores son", { delay: 100 });
+      } else if (this.phase === "drum") {
+        Voice.say("Y el ganador es…", { rate: 0.85 });
+        Sfx.drumroll(3);
+      } else if (this.phase === "winner") {
+        const ws = this.cur().map((id) => byId[id]);
+        if (!ws.length) return;
+        Sfx.fanfare(a.place === 1);
+        for (let i = 0; i < clCrownsFor(a); i++) Sfx.crown(0.9 + i * 0.35, i);
+        Sfx.applause(4.5);
+        Voice.say(ws.length > 1 ? `¡${listJoin(ws.map((n) => n.name))}!` : `¡${ws[0].name}!${ws[0].alias ? " " + ws[0].alias + "." : ""}`, { delay: 800, rate: 0.95, pitch: 0.9 });
+      } else if (this.phase === "finale") {
+        const { kings } = clCrownTally(this.picks);
+        Sfx.fanfare(true);
+        Sfx.applause(6);
+        if (kings.length) Voice.say(`El que más coronas se llevó es… ¡${listJoin(kings.map((n) => n.name))}!`, { delay: 900 });
+      }
+    },
+    // Guion para la ventana del presentador
+    script() {
+      const s = this.step(), a = this.award();
+      const ws = this.cur().map((id) => byId[id]);
+      const nm = (n) => `<em>${esc(aliasName(n))}</em>`;
+      const label = (k) => {
+        const x = this.steps[k];
+        if (!x) return "Fin";
+        return x.type === "tourney" ? `Portada · ${esc(x.t.name)}` : x.type === "award" ? `${esc(x.t.name)} · ${esc(x.a.title)}` : x.type === "finale" ? "Salón de la fama" : "";
+      };
+      const notes = a && a.notes ? " " + esc(a.notes) : "";
+      switch (this.phase) {
+        case "welcome": return {
+          title: this.resumed ? "Continuamos" : "Bienvenida", screen: "Corona gigante y el título",
+          say: this.resumed
+            ? `Seguimos con <em>${esc(CL.title)}</em>. Quedan ${this.awardCount} premios por entregar.`
+            : `Y ahora, una presentación especial: <em>${esc(CL.title)}</em>. Aquí no hubo votos: los premios se ganaron con el control en la mano en ${listJoin(CL.tournaments.map((t) => `el <em>${esc(t.name)}</em>`))}. Entregamos ${CL_AWARDS.length} premios.`,
+          cue: "Espera a que caiga la corona y termine la fanfarria.", next: label(1) };
+        case "tourney": return {
+          title: s.t.name, screen: `Portada del ${s.t.name} (${s.t.arena || "arena"})`,
+          say: `Pasamos al <em>${esc(s.t.name)}</em>. ${esc(s.t.desc || "")} Vamos con sus premios.`,
+          cue: "Si quieres, cuenta en una frase cómo fue el torneo: quién llegó crecido, quién lloró.", next: label(this.k + 1) };
+        case "intro": return {
+          title: a.title, screen: "Nombre del premio y descripción",
+          say: `${a.place === 3 ? "Empezamos con el podio. " : a.place === 1 ? "Y llegamos al premio mayor. " : ""}El premio a <em>${esc(a.title)}</em>. ${esc(a.desc || "")}`,
+          cue: "Elige al ganador en el panel de la derecha (o con las teclas 1–" + clPlayers(s.t).length + "). Nadie lo ve hasta que abras el cofre." + notes,
+          next: "Los jugadores (con fotos)" };
+        case "players": return {
+          title: a.title, screen: "Las cartas de los jugadores con foto",
+          say: `Los jugadores que compiten por <em>${esc(a.title)}</em> son: ${listJoin(clPlayers(s.t).map(nm))}.`,
+          cue: ws.length ? "Ganador elegido. Pulsa «Abrir el cofre» cuando quieras revelarlo." : "Falta elegir al ganador en el panel. Después pulsa «Abrir el cofre».",
+          next: "El cofre, con redoble" };
+        case "drum": return {
+          title: a.title, screen: "El cofre temblando, con redoble",
+          say: `Y el ganador de <em>${esc(a.title)}</em> es…`, cue: "Silencio. Deja que suene el redoble.", next: "El ganador" };
+        case "winner": return {
+          title: a.title, screen: `Carta del ganador con ${clCrownsFor(a)} ${clCrownsFor(a) === 1 ? "corona" : "coronas"}`,
+          say: ws.length > 1 ? `¡${listJoin(ws.map(nm))}! Premio compartido.` : ws.length ? `¡${nm(ws[0])}!${a.place === 1 ? ` Campeón del <em>${esc(s.t.name)}</em>.` : ""}` : "",
+          cue: a.place === 1 ? "Aplausos de pie. Que levante el control como trofeo." : "Aplausos. Si te equivocaste, cambia la selección: la pantalla se actualiza.",
+          next: label(this.k + 1) };
+        default: {
+          const { kings, best } = clCrownTally(this.picks);
+          return {
+            title: "Salón de la fama", screen: "Todos los ganadores de Clash",
+            say: kings.length
+              ? `Este es el salón de la fama de <em>${esc(CL.title)}</em>. Y el que más coronas se llevó, con ${best}, es… ¡${listJoin(kings.map(nm))}! Gracias por jugar.`
+              : "Este es el salón de la fama. Gracias por jugar.",
+            cue: "Foto grupal con los campeones. «Siguiente» cierra la presentación.", next: "Fin" };
+        }
+      }
+    },
+    broadcast() {
+      if (!this.active) return;
+      const s = this.step(), a = this.award();
+      ClashCh.send({ t: "state", s: Object.assign({
+        phase: this.phase, k: this.k, count: this.steps.length - 1,
+        step: a ? `${s.t.name} · Premio ${CL_AWARDS.indexOf(a) + 1} de ${CL_AWARDS.length}` : this.phase === "tourney" ? `Torneo · ${s.t.name}` : this.phase === "welcome" ? "Apertura" : "Cierre",
+        canPick: !!a && ["intro", "players", "winner"].includes(this.phase) && !this.busy,
+        players: a ? clPlayers(s.t).map((n) => ({ id: n.id, name: n.name, alias: n.alias || "", photo: n.photo || "" })) : [],
+        picks: this.cur(), need: this.need,
+        sfx: Sfx.on, voice: Sfx.voice, busy: this.busy, t0: this.t0
+      }, this.script()) });
+    },
+    tools() {
+      $$("[data-c]", this.el).forEach((b) => {
+        if (b.dataset.c === "sfx") b.classList.toggle("off", !Sfx.on);
+        if (b.dataset.c === "voice") b.classList.toggle("off", !Sfx.voice);
+      });
+    },
+    // Línea bajo las cartas: ¿ya eligió el presentador? (sin revelar a quién)
+    status() {
+      const el = $("[data-cl-status]", this.el);
+      if (!el) return;
+      const has = this.cur().length > 0;
+      el.className = "cl-status " + (has ? "ok" : this.need ? "warn" : "");
+      el.innerHTML = has ? `${SVG.lock}Ganador decidido · listo para abrir el cofre`
+        : this.need ? "Falta que el presentador elija al ganador"
+        : `El presentador está decidiendo<span class="typing"><i></i><i></i><i></i></span>`;
+    },
+    render() {
+      const s = this.step(), a = this.award();
+      const side = s.t ? clSide(s.t) : "gold";
+      let body = "";
+      if (this.phase === "welcome") {
+        body = `
+          <div class="cl-bigcrown">${CLSVG.crown("gold")}</div>
+          <h2 class="cl-title cl-in" style="--d:600ms">${esc(CL.title)}</h2>
+          <p class="cl-sub cl-in" style="--d:900ms">${this.resumed ? "Continuamos" : esc(CL.subtitle || "")}</p>
+          <div class="cl-vs cl-in" style="--d:1200ms">${CL.tournaments.map((t, i) => `${i ? CLSVG.crown("gold") : ""}<span class="cl-ribbon ${clSide(t)}">${esc(t.name)}</span>`).join("")}</div>`;
+        setTimeout(() => burst(innerWidth / 2, innerHeight * 0.3, 160), 900);
+      } else if (this.phase === "tourney") {
+        const n = CL_AWARDS.filter((x) => x.t === s.t).length;
+        body = `
+          <span class="cl-ribbon ${side} cl-in">${esc(s.t.arena || "Arena")}</span>
+          <h2 class="cl-title huge cl-slam" style="--d:250ms">${esc(s.t.name)}</h2>
+          <p class="cl-desc cl-in" style="--d:700ms">${esc(s.t.desc || "")}</p>
+          <div class="cl-crownrow cl-in" style="--d:1000ms">${CLSVG.crown(side)}${CLSVG.crown("gold")}${CLSVG.crown(side)}</div>
+          <p class="cl-meta cl-in" style="--d:1200ms">${n} ${n === 1 ? "premio" : "premios"} · ${clPlayers(s.t).length} jugadores</p>`;
+      } else if (this.phase === "finale") {
+        const { kings, best } = clCrownTally(this.picks);
+        body = `
+          <span class="cl-ribbon gold cl-in">Fin de la presentación</span>
+          <h2 class="cl-title cl-in" style="--d:150ms">Salón de la fama</h2>
+          <div class="cl-in" style="--d:400ms;width:100%;display:flex;justify-content:center">${clHallGrid(this.picks, false)}</div>
+          ${kings.length ? `<p class="cl-desc cl-in" style="--d:900ms">Más coronas de la noche: <b class="gold">${listJoin(kings.map((n) => esc(n.name)))}</b> · ${best} ${best === 1 ? "corona" : "coronas"}</p>` : ""}`;
+        setTimeout(() => burst(innerWidth / 2, innerHeight * 0.4, 240), 700);
+      } else {
+        const metal = clMetal(a, s.t);
+        const head = `
+          <span class="cl-ribbon ${a.place ? metal : side} cl-in">${esc(s.t.name)} · ${a.place ? PLACE[a.place].label : "Premio especial"}</span>
+          <h2 class="cl-title cl-in ${a.grand ? "grand" : ""}" style="--d:120ms">${esc(a.title)}</h2>`;
+        if (this.phase === "intro") {
+          body = `${head}
+            <p class="cl-desc cl-in" style="--d:400ms">${esc(a.desc || "")}</p>
+            <div class="cl-crownrow cl-in" style="--d:700ms">${Array.from({ length: clCrownsFor(a) }, () => CLSVG.crown(metal)).join("")}</div>`;
+        } else if (this.phase === "players") {
+          body = `${head}
+            <div class="cl-cards">${clPlayers(s.t).map((n, i) => `<div class="cl-player cl-deal" style="--d:${300 + i * 200}ms">${clCard(n, side)}<span>${esc(n.name)}</span>${aliasTag(n, "sm")}</div>`).join("")}</div>
+            <p class="cl-status" data-cl-status></p>`;
+        } else if (this.phase === "drum") {
+          body = `${head}
+            <div class="cl-chestwrap cl-in" style="--d:100ms"><div class="cl-chest-glow"></div>${CLSVG.chest}</div>
+            <p class="cl-sub cl-in" style="--d:300ms">Abriendo el cofre<span class="typing"><i></i><i></i><i></i></span></p>`;
+        } else if (this.phase === "winner") {
+          const ws = this.cur().map((id) => byId[id]);
+          const n = clCrownsFor(a);
+          body = `
+            <div class="cer-rays" aria-hidden="true"></div>
+            <span class="cl-ribbon ${a.place ? metal : side} cl-in">${esc(a.title)}</span>
+            <div class="cl-winners ${ws.length > 1 ? "multi" : ""}">${ws.map((w, i) => `
+              <div class="cl-winner win-pop" style="--d:${i * 150}ms">
+                <div class="cl-wcrowns">${Array.from({ length: n }, (_, j) => `<span class="cl-pop" style="--d:${900 + j * 350}ms">${CLSVG.crown(metal)}</span>`).join("")}</div>
+                ${clCard(w, a.place ? metal : "gold", "big")}
+                <strong class="cl-wname">${esc(w.name)}</strong>${aliasTag(w, "lg")}
+              </div>`).join("")}</div>
+            <p class="cl-meta cl-in" style="--d:1100ms">${esc(s.t.name)}${a.place ? " · " + PLACE[a.place].label : " · Premio especial"}</p>`;
+          setTimeout(() => burst(innerWidth / 2, innerHeight * 0.4, 220), 350);
+        }
+      }
+      const total = this.steps.length - 1;
+      const progress = this.k > 0 ? `${Math.min(this.k, total)} / ${total}` : "";
+      const hint = this.phase === "finale" ? "Clic para cerrar"
+        : this.phase === "drum" ? "Abriendo el cofre…"
+        : this.phase === "players" || this.phase === "intro" ? `1–${clPlayers(s.t).length}: elegir ganador · → continuar · ← volver`
+        : "Clic, espacio o → para continuar · ← para volver";
+      this.el.innerHTML = `
+        ${clArena()}
+        <div class="cer-spot" aria-hidden="true"></div>
+        <div class="cer-stage cl-stage phase-${this.phase}">${body}</div>
+        <div class="cer-bar">
+          <span>${hint}</span>
+          <span>${progress}</span>
+          <span class="cer-tools">
+            <button class="cer-x" type="button" data-c="sfx">Sonido</button>
+            <button class="cer-x" type="button" data-c="voice">Voz</button>
+            <button class="cer-x" type="button" data-c="close">Salir · Esc</button>
+          </span>
+        </div>`;
+      this.tools();
+      $$("[data-c]", this.el).forEach((b) => b.addEventListener("click", (e) => { e.stopPropagation(); b.blur(); this.command({ cmd: b.dataset.c }); }));
+      this.el.onclick = () => this.next();
+      this.status();
+      this.broadcast();
+    }
+  };
+
+  /* Ventana del presentador de Clash: guion + elegir ganador */
+  let clashPresUpdate = null;
+  let clashPresPick = null;
+  const CL_PHASE = { intro: "Premio", players: "Jugadores", drum: "Cofre", winner: "Ganador" };
+
+  function viewClashPresenter() {
+    let multi = false;
+    let last = null;
+    app.innerHTML = `
+    <section class="pres clash-pres">
+      <header class="pres-head">
+        <div class="pres-brand">${CLSVG.crown("gold")}<span>Pijubix <b>Clash Royale</b> · Notas del presentador</span></div>
+        <div class="pres-meta"><span class="pres-status" data-status>Esperando la pantalla…</span><span class="pres-clock" data-clock>00:00</span></div>
+      </header>
+      <div class="pres-main">
+        <article class="pres-script">
+          <div class="pres-step" data-step>Sin conexión</div>
+          <h2 class="pres-title" data-title>Esperando la presentación</h2>
+          <p class="pres-say" data-say>Inicia la presentación en la otra ventana con <b>Admin → Clash Royale → Iniciar con modo presentador</b>. Esta ventana se conecta sola y aquí eliges a los ganadores.</p>
+          <p class="pres-cue" data-cue>La pantalla y esta ventana deben estar en el mismo navegador y la misma computadora.</p>
+        </article>
+        <aside class="pres-side">
+          <div class="pres-box cl-pickbox" data-pickbox hidden>
+            <small>Elige al ganador · solo lo ves tú</small>
+            <div class="cl-pick" data-picks></div>
+            <div class="cl-pick-tools">
+              <label class="cl-multi"><input type="checkbox" data-multi> Varios ganadores</label>
+              <button class="btn ghost sm" data-cmd="clear">Quitar</button>
+              <button class="btn ghost sm" data-cmd="skip">Saltar premio</button>
+            </div>
+          </div>
+          <div class="pres-box"><small>En pantalla ahora</small><b data-screen>—</b></div>
+          <div class="pres-box"><small>Lo siguiente</small><b data-next>—</b></div>
+          <div class="pres-progress"><span data-bar></span></div>
+          <p class="pres-keys">Teclado o clicker: → / Av Pág = siguiente · ← / Re Pág = anterior · 1–9 = elegir ganador</p>
+        </aside>
+      </div>
+      <footer class="pres-controls">
+        <button class="btn ghost" data-cmd="prev">◀ Anterior</button>
+        <button class="btn gold lg" data-cmd="next">Siguiente ▶</button>
+        <span class="pres-toggles">
+          <button class="btn ghost sm" data-cmd="sfx">Sonido</button>
+          <button class="btn ghost sm" data-cmd="voice">Voz</button>
+          <button class="btn ghost sm" data-cmd="close">Terminar</button>
+        </span>
+      </footer>
+    </section>`;
+    const q = (k) => $(`[data-${k}]`, app);
+    let t0 = 0;
+    clearInterval(presClock);
+    presClock = setInterval(() => {
+      if (!t0 || !q("clock")) return;
+      const sec = Math.floor((Date.now() - t0) / 1000);
+      q("clock").textContent = `${pad(Math.floor(sec / 60))}:${pad(sec % 60)}`;
+    }, 1000);
+    const send = (cmd, extra) => ClashCh.send(Object.assign({ t: "cmd", cmd }, extra || {}));
+    clashPresPick = (i) => { if (last && last.canPick && last.players[i]) send("pick", { id: last.players[i].id, add: multi }); };
+    clashPresUpdate = (msg) => {
+      const st = q("status");
+      if (!st) return;
+      if (msg.t === "closed") {
+        last = null;
+        st.textContent = "Presentación cerrada";
+        st.classList.remove("live");
+        q("step").textContent = "Fin";
+        q("title").textContent = "La presentación terminó";
+        q("say").innerHTML = "Puedes cerrar esta ventana. Si la vuelves a iniciar desde Admin, se conecta sola.";
+        q("cue").textContent = "";
+        q("pickbox").hidden = true;
+        return;
+      }
+      const s = (last = msg.s);
+      t0 = s.t0;
+      st.textContent = "Conectado a la pantalla";
+      st.classList.add("live");
+      q("step").textContent = s.step + (CL_PHASE[s.phase] ? " · " + CL_PHASE[s.phase] : "");
+      q("title").textContent = s.title;
+      q("say").innerHTML = s.say;
+      q("cue").textContent = s.cue || "";
+      q("screen").textContent = s.screen;
+      q("next").innerHTML = s.next || "—";
+      q("bar").style.width = `${Math.round((s.k / Math.max(1, s.count)) * 100)}%`;
+      const box = q("pickbox");
+      box.hidden = !s.players.length;
+      q("picks").innerHTML = s.players.map((n, i) => `
+        <button type="button" class="${s.picks.includes(n.id) ? "on" : ""}" data-pick="${esc(n.id)}" ${s.canPick ? "" : "disabled"}>
+          ${portrait(byId[n.id], "xs", true)}<span>${i + 1}. ${esc(n.name)}<small>${esc(n.alias)}</small></span>
+        </button>`).join("");
+      $$("[data-cmd=clear], [data-cmd=skip]", box).forEach((b) => (b.disabled = !s.canPick || s.busy));
+      if (s.need) { box.classList.remove("need"); void box.offsetWidth; box.classList.add("need"); }
+      const sfx = $("[data-cmd=sfx]", app), voice = $("[data-cmd=voice]", app), nx = $("[data-cmd=next]", app);
+      sfx.textContent = `Sonido: ${s.sfx ? "sí" : "no"}`;
+      sfx.classList.toggle("off", !s.sfx);
+      voice.textContent = `Voz: ${s.voice ? "sí" : "no"}`;
+      voice.classList.toggle("off", !s.voice);
+      nx.textContent = s.phase === "finale" ? "Terminar ▶" : s.phase === "players" ? "Abrir el cofre ▶" : s.busy ? "Abriendo…" : "Siguiente ▶";
+      nx.disabled = !!s.busy;
+    };
+    q("picks").addEventListener("click", (e) => {
+      const b = e.target.closest("[data-pick]");
+      if (b && !b.disabled) send("pick", { id: b.dataset.pick, add: multi });
+    });
+    q("multi").addEventListener("change", (e) => { multi = e.target.checked; e.target.blur(); });
+    $$("[data-cmd]", app).forEach((b) => b.addEventListener("click", () => { b.blur(); send(b.dataset.cmd); }));
+    if (!ClashCh.ch) q("cue").textContent = "Este navegador no permite conectar las dos ventanas. Usa Chrome o Edge.";
+    ClashCh.send({ t: "hello" });
+  }
+
+  ClashCh.listen((m) => {
+    if (!m) return;
+    if (m.t === "cmd" && Clash.active) Clash.command(m);
+    else if (m.t === "hello" && Clash.active) Clash.broadcast();
+    else if ((m.t === "state" || m.t === "closed") && clashPresUpdate) clashPresUpdate(m);
   });
 
   function errorView(e) {
@@ -1435,14 +2071,16 @@
   /* =======================================================
      ROUTER
      ======================================================= */
-  const routes = { "": viewHome, votar: viewVote, resultados: viewResults, admin: viewAdmin, presentador: viewPresenter };
+  const routes = { "": viewHome, votar: viewVote, resultados: viewResults, admin: viewAdmin, presentador: viewPresenter, "clash-presentador": viewClashPresenter };
   function route() {
     const key = location.hash.replace(/^#\/?/, "").split("/")[0];
     if (!(key in routes)) { if (location.hash && !location.hash.startsWith("#/")) return; }
     stopPoll();
     clearInterval(cdTimer);
-    document.body.classList.toggle("presenter-mode", key === "presentador");
-    if (key !== "presentador") { presenterUpdate = null; clearInterval(presClock); }
+    document.body.classList.toggle("presenter-mode", key === "presentador" || key === "clash-presentador");
+    if (key !== "presentador") presenterUpdate = null;
+    if (key !== "clash-presentador") { clashPresUpdate = null; clashPresPick = null; }
+    if (key !== "presentador" && key !== "clash-presentador") clearInterval(presClock);
     const view = routes[key] || viewHome;
     $$(".nav-links a").forEach((a) => a.classList.toggle("active", a.dataset.route === (routes[key] ? key : "")));
     const run = () => { window.scrollTo(0, 0); view(); };
