@@ -17,6 +17,7 @@
   const pad = (n) => String(n).padStart(2, "0");
   const ROMAN = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"];
   const firstName = (n) => n.name.split(" ")[0];
+  const aliasTag = (n, cls = "") => (n && n.alias ? `<em class="alias ${cls}">“${esc(n.alias)}”</em>` : "");
   const initials = (name) => name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join("").toUpperCase();
   const hue = (id) => { let h = 7; for (const ch of id) h = (h * 31 + ch.charCodeAt(0)) % 360; return h; };
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -68,15 +69,24 @@
     $$("[data-svg]", root).forEach((el) => { el.innerHTML = SVG[el.dataset.svg] || ""; el.removeAttribute("data-svg"); });
   }
 
-  function portrait(n, cls = "") {
+  // Las fotos son sorpresa: solo se muestran en resultados y en la ceremonia (show = true).
+  function portrait(n, cls = "", show = false) {
     if (!n) return `<div class="portrait empty ${cls}"><div class="pin"></div></div>`;
-    const inner = n.photo
-      ? `<img src="${esc(n.photo)}" alt="${esc(n.name)}" loading="lazy">`
+    const photo = show && n.photo;
+    const inner = photo
+      ? `<img src="${esc(n.photo)}" alt="${esc(n.name)}">`
       : `<span>${esc(initials(n.name))}</span>`;
-    return `<div class="portrait ${n.photo ? "" : "mono"} ${cls}" style="--h:${hue(n.id)}"><div class="pin">${inner}</div></div>`;
+    return `<div class="portrait ${photo ? "" : "mono"} ${cls}" style="--h:${hue(n.id)}"><div class="pin">${inner}</div></div>`;
   }
-  // Retrato con laureles a los lados (ganadores)
-  const laureled = (n, cls) => `<div class="laureled ${cls}">${SVG.laurel}${portrait(n, cls)}${SVG.laurel}</div>`;
+  // Retrato con laureles a los lados (ganadores, siempre con foto)
+  const laureled = (n, cls) => `<div class="laureled ${cls}">${SVG.laurel}${portrait(n, cls, true)}${SVG.laurel}</div>`;
+  // "Marcos «El Chino» Mojica"
+  const aliasName = (n) => {
+    if (!n.alias) return n.name;
+    const [first, ...rest] = n.name.split(" ");
+    return `${first} «${n.alias}»${rest.length ? " " + rest.join(" ") : ""}`;
+  };
+  const listJoin = (arr) => (arr.length <= 1 ? arr.join("") : arr.slice(0, -1).join(", ") + " y " + arr[arr.length - 1]);
 
   // Estrellitas y polvo dorado del hero (posiciones fijas, pseudoaleatorias)
   function rnd(seed) { let s = seed; return () => ((s = (s * 9301 + 49297) % 233280) / 233280); }
@@ -629,8 +639,8 @@
     const tie = t.winners.length > 1;
     return `
       <div class="win-people ${tie ? "tie" : ""}">
-        ${t.winners.map((w) => `<div class="win-person">${laureled(byId[w], big ? "lg" : "md")}<strong>${esc(byId[w].name)}</strong></div>`).join("")}
-      </div>
+        ${t.winners.map((w) => `<div class="win-person">${laureled(byId[w], big ? "lg" : "md")}<strong>${esc(byId[w].name)}</strong>${aliasTag(byId[w], "sm")}</div>`).join("")}
+</div>
       <div class="win-meta">${tie ? "Empate · premio compartido · " : ""}${t.max} ${t.max === 1 ? "voto" : "votos"} de ${t.total}</div>`;
   }
 
@@ -668,13 +678,13 @@
       <div class="mvp reveal">
         <div class="mvp-rays" aria-hidden="true"></div>
         <span class="kicker">Máximo ganador de la noche</span>
-        <div class="mvp-people">${kings.map((k) => `<div>${laureled(k, "xl")}<strong class="gold">${esc(k.name)}</strong></div>`).join("")}</div>
+        <div class="mvp-people">${kings.map((k) => `<div>${laureled(k, "xl")}<strong class="gold">${esc(k.name)}</strong>${aliasTag(k, "lg")}</div>`).join("")}</div>
         <p class="lead">${best} ${best === 1 ? "premio" : "premios"}. El jurado no tiene más preguntas.</p>
       </div>
       <div class="board reveal">
         ${ranking.map((n) => `
           <div class="board-row">
-            ${portrait(n, "xs")}<span class="b-name">${esc(n.name)}</span>
+            ${portrait(n, "xs", true)}<span class="b-name">${esc(n.name)}</span>
             <span class="b-bar"><i style="width:${best ? (m[n.id] / best) * 100 : 0}%"></i></span>
             <span class="b-num">${m[n.id]}</span>
           </div>`).join("")}
@@ -770,8 +780,9 @@
         <div class="adm-card">
           <h3>Ceremonia</h3>
           <div class="turnout-num"><b>${st.revealed.length}</b> / ${CATS.length}<small>sobres abiertos</small></div>
-          <p class="hint">Proyecta esta pantalla. Cada revelación aparece en vivo en la página de resultados de todos.</p>
-          <button class="btn gold lg" data-a="ceremony">${st.revealed.length && st.revealed.length < CATS.length ? "Continuar ceremonia" : st.revealed.length >= CATS.length ? "Repetir ceremonia" : "Iniciar ceremonia"}</button>
+          <p class="hint">Modo presentador: esta ventana va a la TV o proyector (pantalla completa) y se abre otra ventana con tus notas y los controles. Arrastra la de notas a tu laptop. Funciona también con clicker (Av Pág / Re Pág).</p>
+          <button class="btn gold lg" data-a="ceremony-notes">${st.revealed.length && st.revealed.length < CATS.length ? "Continuar" : st.revealed.length >= CATS.length ? "Repetir" : "Iniciar"} con modo presentador</button>
+          <button class="btn ghost" data-a="ceremony">Solo la pantalla, sin notas</button>
           <div class="row">
             <button class="btn ghost sm" data-a="revealAll">Revelar todo</button>
             <button class="btn ghost sm" data-a="hideAll">Volver a sellar</button>
@@ -814,7 +825,8 @@
       const closing = DB.state.phase === "voting";
       mutate((s) => { s.phase = closing ? "closed" : "voting"; }, closing ? "Votación cerrada. Los sobres quedan sellados." : "Votación reabierta.");
     });
-    on("[data-a=ceremony]", async () => {
+    const startCeremony = async (withNotes) => {
+      Sfx.unlock();
       await refresh();
       if (DB.state.phase === "voting") {
         if (!(await ask("La votación sigue abierta", "Se cerrará la votación para empezar la ceremonia. Nadie podrá votar ni cambiar su voto.", "Cerrar e iniciar"))) return;
@@ -822,7 +834,13 @@
         try { await saveState(); } catch (e) { return toast("Error: " + e.message); }
       }
       Ceremony.open();
-    });
+      if (withNotes) {
+        const w = window.open(location.pathname + location.search + "#/presentador", "pijubix-presentador", "width=1180,height=760");
+        if (!w) toast("El navegador bloqueó la ventana de notas. Ábrela a mano: misma página + #/presentador");
+      }
+    };
+    on("[data-a=ceremony]", () => startCeremony(false));
+    on("[data-a=ceremony-notes]", () => startCeremony(true));
     on("[data-a=revealAll]", async () => {
       if (!(await ask("¿Revelar todo?", "Todos los ganadores aparecerán de una vez en la página de resultados.", "Revelar todo"))) return;
       mutate((s) => { s.phase = "closed"; s.revealed = CATS.map((c) => c.id); }, "Todos los sobres abiertos.");
@@ -875,73 +893,382 @@
   }
 
   /* =======================================================
-     CEREMONIA (pantalla completa)
+     SONIDO (sintetizado con Web Audio, sin archivos) Y VOZ
+     ======================================================= */
+  const Sfx = {
+    on: localStorage.getItem("pjx-sfx") !== "0",
+    voice: localStorage.getItem("pjx-voice") !== "0",
+    ctx: null,
+    unlock() {
+      try {
+        if (!this.ctx) {
+          const AC = window.AudioContext || window.webkitAudioContext;
+          if (!AC) return;
+          this.ctx = new AC();
+          this.master = this.ctx.createGain();
+          this.master.gain.value = 0.8;
+          const comp = this.ctx.createDynamicsCompressor();
+          this.master.connect(comp);
+          comp.connect(this.ctx.destination);
+        }
+        if (this.ctx.state === "suspended") this.ctx.resume();
+      } catch (e) {}
+    },
+    set(kind, val) {
+      this[kind] = val;
+      localStorage.setItem(kind === "on" ? "pjx-sfx" : "pjx-voice", val ? "1" : "0");
+      if (kind === "voice" && !val) Voice.stop();
+    },
+    ok() { return this.on && this.ctx && this.ctx.state !== "closed"; },
+    t0() { return this.ctx.currentTime + 0.03; },
+    buf() {
+      if (this._buf) return this._buf;
+      const c = this.ctx, b = c.createBuffer(1, c.sampleRate * 2, c.sampleRate), d = b.getChannelData(0);
+      for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+      return (this._buf = b);
+    },
+    env(g, t, peak, attack, dur) {
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(peak, t + attack);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    },
+    noise(t, dur, o = {}) {
+      const c = this.ctx, s = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain();
+      s.buffer = this.buf();
+      s.loop = true;
+      f.type = o.type || "bandpass";
+      f.Q.value = o.q || 1;
+      f.frequency.setValueAtTime(o.f || 1000, t);
+      if (o.f2) f.frequency.exponentialRampToValueAtTime(o.f2, t + dur);
+      this.env(g, t, o.gain || 0.3, o.attack || 0.005, dur);
+      s.connect(f); f.connect(g); g.connect(this.master);
+      s.start(t, Math.random() * 1.5);
+      s.stop(t + dur + 0.05);
+    },
+    tone(t, freq, dur, o = {}) {
+      const c = this.ctx, osc = c.createOscillator(), g = c.createGain();
+      osc.type = o.type || "sine";
+      osc.frequency.setValueAtTime(freq, t);
+      osc.detune.value = o.detune || 0;
+      if (o.to) osc.frequency.exponentialRampToValueAtTime(o.to, t + dur);
+      let node = osc;
+      if (o.lp) { const f = c.createBiquadFilter(); f.type = "lowpass"; f.frequency.value = o.lp; osc.connect(f); node = f; }
+      this.env(g, t, o.gain || 0.2, o.attack || 0.01, dur);
+      node.connect(g); g.connect(this.master);
+      osc.start(t);
+      osc.stop(t + dur + 0.05);
+    },
+    boom(t) {
+      this.tone(t, 120, 1.4, { to: 38, gain: 0.7, attack: 0.005 });
+      this.noise(t, 0.25, { type: "lowpass", f: 400, gain: 0.4 });
+    },
+    // Cambio de categoría: barrido de aire + golpe grave
+    whoosh() {
+      if (!this.ok()) return;
+      const t = this.t0();
+      this.noise(t, 1.1, { f: 250, f2: 3800, q: 0.7, gain: 0.32, attack: 0.5 });
+      this.boom(t + 0.95);
+    },
+    // Campanita al aparecer cada nominado
+    chime(delay = 0, i = 0) {
+      if (!this.ok()) return;
+      const t = this.t0() + delay;
+      const notes = [659.25, 739.99, 783.99, 880, 987.77, 1046.5, 1174.66, 1318.51];
+      const f = notes[i % notes.length];
+      this.tone(t, f, 0.9, { type: "triangle", gain: 0.16 });
+      this.tone(t, f * 2, 0.5, { gain: 0.05 });
+    },
+    // Redoble de tambor con crescendo
+    drumroll(dur) {
+      if (!this.ok()) return;
+      const t = this.t0();
+      let k = 0;
+      for (let x = 0; x < dur; x += 0.045, k++) {
+        const p = x / dur;
+        this.noise(t + x + Math.random() * 0.008, 0.07, { type: "highpass", f: 1800, gain: 0.05 + 0.3 * p * p, attack: 0.002 });
+        if (k % 2 === 0) this.tone(t + x, 95, 0.09, { gain: 0.06 + 0.18 * p, attack: 0.003 });
+      }
+    },
+    brass(t, freq, dur, gain = 0.09) {
+      [-8, 0, 8].forEach((d) => this.tone(t, freq, dur, { type: "sawtooth", detune: d, gain, attack: 0.04, lp: 2400 }));
+    },
+    // Fanfarria + platillo al revelar
+    fanfare(big = false) {
+      if (!this.ok()) return;
+      const t = this.t0();
+      const G4 = 392, C5 = 523.25, E5 = 659.25, G5 = 783.99, C6 = 1046.5;
+      [[G4, 0], [G4, 0.14], [G4, 0.28], [C5, 0.42]].forEach(([f, d]) => this.brass(t + d, f, 0.16));
+      const h = 0.6;
+      [C5, E5, G5].forEach((f) => this.brass(t + h, f, big ? 2.6 : 1.8, 0.07));
+      if (big) [E5, G5, C6].forEach((f) => this.brass(t + h + 0.9, f, 2.2, 0.06));
+      this.noise(t + h, 2.2, { type: "highpass", f: 5000, gain: 0.35, attack: 0.003 });
+      this.boom(t + h);
+    },
+    applause(dur = 4) {
+      if (!this.ok()) return;
+      const t = this.t0();
+      const n = Math.floor(dur * 70);
+      for (let i = 0; i < n; i++) {
+        const x = Math.random() * dur;
+        const k = Math.min(1, x / 0.6) * Math.min(1, (dur - x) / 1.4);
+        this.noise(t + x, 0.03, { f: 900 + Math.random() * 2600, q: 1.2, gain: 0.02 + 0.09 * k * Math.random(), attack: 0.002 });
+      }
+    },
+    // Trombón triste (premio desierto)
+    sad() {
+      if (!this.ok()) return;
+      const t = this.t0();
+      [[392, 0], [369.99, 0.45], [349.23, 0.9], [329.63, 1.35]].forEach(([f, d], i) =>
+        this.tone(t + d, f, i === 3 ? 1.3 : 0.42, { type: "sawtooth", gain: 0.12, attack: 0.03, lp: 1200, to: i === 3 ? 300 : undefined }));
+    }
+  };
+
+  const Voice = {
+    pick() {
+      if (!window.speechSynthesis) return null;
+      const vs = speechSynthesis.getVoices();
+      return vs.find((v) => /^es[-_](MX|US|419|CO|AR|PA)/i.test(v.lang)) || vs.find((v) => /^es/i.test(v.lang)) || null;
+    },
+    say(text, o = {}) {
+      if (!Sfx.voice || !window.speechSynthesis || !text) return;
+      this.stop();
+      this.tm = setTimeout(() => {
+        const v = this.pick();
+        if (!v) return; // sin voz en español: mejor silencio que acento raro
+        const u = new SpeechSynthesisUtterance(text);
+        u.voice = v;
+        u.lang = v.lang;
+        u.rate = o.rate || 0.92;
+        u.pitch = o.pitch || 0.85;
+        speechSynthesis.speak(u);
+      }, o.delay || 0);
+    },
+    stop() {
+      clearTimeout(this.tm);
+      if (window.speechSynthesis) speechSynthesis.cancel();
+    }
+  };
+  if (window.speechSynthesis) { speechSynthesis.getVoices(); speechSynthesis.onvoiceschanged = () => speechSynthesis.getVoices(); }
+
+  /* Canal entre la pantalla de la ceremonia y la ventana del presentador */
+  const Show = {
+    ch: "BroadcastChannel" in window ? new BroadcastChannel("pijubix-show") : null,
+    send(msg) { if (this.ch) this.ch.postMessage(msg); },
+    listen(fn) { if (this.ch) this.ch.addEventListener("message", (e) => fn(e.data)); }
+  };
+  const NEXT_KEYS = [" ", "Enter", "ArrowRight", "ArrowDown", "PageDown"];
+  const PREV_KEYS = ["ArrowLeft", "ArrowUp", "PageUp"];
+
+  /* =======================================================
+     CEREMONIA (pantalla completa, la que ve el público)
      ======================================================= */
   const Ceremony = {
     el: $("#ceremony"),
+    active: false,
     open() {
+      Sfx.unlock();
       const pending = CATS.filter((c) => !isRevealed(c.id));
+      this.resumed = pending.length > 0 && pending.length < CATS.length;
       this.queue = (pending.length ? pending : CATS).map((c) => c.id);
       this.i = 0;
-      this.phase = "intro";
+      this.phase = "welcome";
       this.busy = false;
+      this.active = true;
+      this.t0 = Date.now();
       this.el.hidden = false;
       document.body.classList.add("locked");
       if (document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().catch(() => {});
       this.onKey = (e) => {
         if (e.key === "Escape") return this.close();
-        if ([" ", "Enter", "ArrowRight"].includes(e.key)) { e.preventDefault(); this.next(); }
+        if (NEXT_KEYS.includes(e.key)) { e.preventDefault(); this.next(); }
+        else if (PREV_KEYS.includes(e.key)) { e.preventDefault(); this.prev(); }
       };
       addEventListener("keydown", this.onKey);
       this.render();
+      this.fx();
     },
     close() {
+      if (!this.active) return;
+      this.active = false;
+      Voice.stop();
       this.el.hidden = true;
       this.el.innerHTML = "";
       document.body.classList.remove("locked");
       removeEventListener("keydown", this.onKey);
       if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(() => {});
+      Show.send({ t: "closed" });
       if (location.hash.startsWith("#/admin")) renderAdmin();
     },
-    async next() {
+    command(cmd) {
+      if (!this.active) return;
+      if (cmd === "next") this.next();
+      else if (cmd === "prev") this.prev();
+      else if (cmd === "close") this.close();
+      else if (cmd === "sfx" || cmd === "voice") {
+        Sfx.unlock();
+        if (cmd === "sfx") Sfx.set("on", !Sfx.on); else Sfx.set("voice", !Sfx.voice);
+        this.tools();
+        this.broadcast();
+      }
+    },
+    cat() { return CATS.find((x) => x.id === this.queue[this.i]); },
+    next() {
       if (this.busy) return;
-      if (this.phase === "intro") this.phase = "nominees";
-      else if (this.phase === "nominees") { this.phase = "drum"; this.render(); return this.drum(); }
-      else if (this.phase === "winner") {
-        this.i++;
-        this.phase = this.i >= this.queue.length ? "finale" : "intro";
-      } else if (this.phase === "finale") return this.close();
+      if (this.phase === "welcome") this.phase = "intro";
+      else if (this.phase === "intro") this.phase = "nominees";
+      else if (this.phase === "nominees") { this.phase = "drum"; this.render(); this.fx(); return this.drum(); }
+      else if (this.phase === "winner") { this.i++; this.phase = this.i >= this.queue.length ? "finale" : "intro"; }
+      else if (this.phase === "finale") return this.close();
+      this.render();
+      this.fx();
+    },
+    prev() {
+      if (this.busy) return;
+      if (this.phase === "intro") { if (this.i === 0) this.phase = "welcome"; else { this.i--; this.phase = "winner"; } }
+      else if (this.phase === "nominees") this.phase = "intro";
+      else if (this.phase === "winner") this.phase = "nominees";
+      else if (this.phase === "finale") { this.i = this.queue.length - 1; this.phase = "winner"; }
+      else return;
+      Voice.stop();
       this.render();
     },
     async drum() {
       this.busy = true;
+      this.broadcast();
       const id = this.queue[this.i];
+      const wait = sleep(3300);
       try {
         await refresh();
         if (!DB.state.revealed.includes(id)) { DB.state.revealed.push(id); DB.state.phase = "closed"; await saveState(); }
       } catch (e) { toast("Error al guardar: " + e.message); }
-      await sleep(reduceMotion ? 600 : 2800);
+      await wait;
+      if (!this.active) return;
       this.busy = false;
       this.phase = "winner";
       this.render();
+      this.fx();
+    },
+    kings() {
+      const m = awardsByPerson(true);
+      const ranking = NOMS.slice().sort((a, b) => m[b.id] - m[a.id]);
+      const best = m[ranking[0].id];
+      return { kings: best > 0 ? ranking.filter((n) => m[n.id] === best) : [], best };
+    },
+    // Sonidos y voz al entrar a cada paso (solo hacia adelante)
+    fx() {
+      const c = this.cat();
+      const num = c ? CATS.indexOf(c) + 1 : 0;
+      if (this.phase === "welcome") {
+        Sfx.fanfare(true);
+        Voice.say(this.resumed ? `Continuamos con los ${C.title} ${C.edition}` : `Bienvenidos a los ${C.title} ${C.edition}`, { delay: 2600 });
+      } else if (this.phase === "intro") {
+        Sfx.whoosh();
+        Voice.say(`Categoría ${num}. ${c.title}.`, { delay: 1000 });
+      } else if (this.phase === "nominees") {
+        NOMS.forEach((n, i) => Sfx.chime((350 + i * 260) / 1000, i));
+        Voice.say("Los nominados son", { delay: 100 });
+      } else if (this.phase === "drum") {
+        Voice.say("Y el premio es para…", { rate: 0.85 });
+        Sfx.drumroll(3.3);
+      } else if (this.phase === "winner") {
+        const t = tally(c.id);
+        const ws = t.winners.map((w) => byId[w]);
+        if (!ws.length) { Sfx.sad(); Voice.say("Premio desierto.", { delay: 300 }); return; }
+        Sfx.fanfare();
+        Sfx.applause(4.5);
+        Voice.say(ws.length > 1
+          ? `¡Empate! ${listJoin(ws.map((n) => n.name))}.`
+          : `¡${ws[0].name}!${ws[0].alias ? " " + ws[0].alias + "." : ""}`, { delay: 700, rate: 0.95, pitch: 0.9 });
+      } else if (this.phase === "finale") {
+        const { kings } = this.kings();
+        Sfx.fanfare(true);
+        Sfx.applause(6);
+        if (kings.length) Voice.say(`El máximo ganador de la noche es… ¡${listJoin(kings.map((n) => n.name))}!`, { delay: 900 });
+      }
+    },
+    // Guion para la ventana del presentador
+    script() {
+      const c = this.cat();
+      const num = c ? CATS.indexOf(c) + 1 : 0;
+      const T = `${esc(C.title)} ${esc(C.edition)}`;
+      const nm = (n) => `<em>${esc(aliasName(n))}</em>`;
+      const t = c ? tally(c.id) : null;
+      const ws = t ? t.winners.map((w) => byId[w]) : [];
+      const secret = !t ? "" : !ws.length ? "Premio desierto (nadie votó)" : `${listJoin(ws.map((n) => esc(aliasName(n))))} · ${t.max} de ${t.total} votos${ws.length > 1 ? " · EMPATE" : ""}`;
+      const nextCat = (k) => { const cc = CATS.find((x) => x.id === this.queue[k]); return cc ? `Categoría ${pad(CATS.indexOf(cc) + 1)} · ${esc(cc.title)}` : "El máximo ganador de la noche"; };
+      const notes = c && c.notes ? " " + esc(c.notes) : "";
+      switch (this.phase) {
+        case "welcome": return {
+          title: this.resumed ? "Continuamos" : "Bienvenida", screen: "Logo de los Pijubix Awards (con fanfarria)",
+          say: this.resumed
+            ? `Seguimos con los <em>${T}</em>. Quedan ${this.queue.length} premios por entregar. Pónganse cómodos, que esto se pone serio.`
+            : `Buenas noches a todos y bienvenidos a los <em>${T}</em>. ${esc(C.tagline)} Esta noche entregamos ${CATS.length} premios. Los votos los emitieron los propios nominados, así que aquí nadie es inocente. Que comience la ceremonia.`,
+          cue: "Espera a que termine la fanfarria y que todos estén atentos.", next: nextCat(0) };
+        case "intro": return {
+          title: c.title, screen: "Título de la categoría y su descripción",
+          say: `Pasamos a la categoría ${num}: <em>${esc(c.title)}</em>. ${esc(c.desc)}${c.grand ? " Este es el premio más importante de la noche." : ""}`,
+          cue: "Léelo con voz de documental. Pausa dramática antes de mostrar a los nominados." + notes,
+          next: "Los nominados (con fotos)", secret };
+        case "nominees": return {
+          title: c.title, screen: "Fotos y apodos de los nominados, uno por uno",
+          say: `Los nominados a <em>${esc(c.title)}</em> son: ${listJoin(NOMS.map(nm))}.`,
+          cue: "Las fotos salen una por una: nombra a cada uno cuando aparezca y deja que se rían.",
+          next: "El sobre con redoble", secret };
+        case "drum": return {
+          title: c.title, screen: "El sobre, con redoble de tambor",
+          say: `Y el premio a <em>${esc(c.title)}</em> es para…`,
+          cue: "Silencio. Deja que suene el redoble.", next: "El ganador", secret };
+        case "winner": return {
+          title: c.title, screen: ws.length ? "Ganador con foto, apodo y votos" : "Premio desierto",
+          say: !ws.length ? "Premio desierto. Nadie votó en esta categoría. El jurado está decepcionado."
+            : ws.length > 1 ? `¡Tenemos un empate! El premio se comparte entre ${listJoin(ws.map(nm))}, con ${t.max} ${t.max === 1 ? "voto" : "votos"} cada uno.`
+            : `¡${nm(ws[0])}! Con ${t.max} de ${t.total} votos.`,
+          cue: ws.length ? "Aplausos. Si quieres, pídele unas palabras (máximo 30 segundos)." : "Sigue rápido, aquí no hay nada que ver.",
+          next: nextCat(this.i + 1) };
+        default: {
+          const { kings, best } = this.kings();
+          return {
+            title: "Máximo ganador de la noche", screen: "El máximo ganador de la noche",
+            say: kings.length
+              ? `Y llegamos al final. El máximo ganador de la noche, con ${best} ${best === 1 ? "premio" : "premios"}, es… ¡${listJoin(kings.map(nm))}! Gracias a todos por venir a los <em>${T}</em>. Pijubix se retira con su corona. Buenas noches.`
+              : "Y llegamos al final. Gracias a todos por venir.",
+            cue: "Foto grupal con el ganador. «Siguiente» cierra la ceremonia.", next: "Fin" };
+        }
+      }
+    },
+    broadcast() {
+      if (!this.active) return;
+      const c = this.cat();
+      Show.send({ t: "state", s: Object.assign({
+        phase: this.phase, i: this.i, count: this.queue.length,
+        num: c ? CATS.indexOf(c) + 1 : 0, total: CATS.length,
+        sfx: Sfx.on, voice: Sfx.voice, busy: this.busy, t0: this.t0
+      }, this.script()) });
+    },
+    tools() {
+      $$("[data-c]", this.el).forEach((b) => {
+        if (b.dataset.c === "sfx") b.classList.toggle("off", !Sfx.on);
+        if (b.dataset.c === "voice") b.classList.toggle("off", !Sfx.voice);
+      });
     },
     render() {
-      const id = this.queue[this.i];
-      const c = CATS.find((x) => x.id === id);
+      const c = this.cat();
       const num = c ? CATS.indexOf(c) + 1 : 0;
       const g = c ? groupOf[c.group] : null;
       let body = "";
 
-      if (this.phase === "finale") {
-        const m = awardsByPerson(true);
-        const ranking = NOMS.slice().sort((a, b) => m[b.id] - m[a.id]);
-        const best = m[ranking[0].id];
-        const kings = ranking.filter((n) => m[n.id] === best && best > 0);
+      if (this.phase === "welcome") {
+        body = `
+          <div class="cer-rays" aria-hidden="true"></div>
+          <img class="cer-logo cer-in" src="${IMG.logo}" alt="${esc(C.title)}">
+          <p class="eyebrow cer-in" style="--d:700ms">${this.resumed ? "Continuamos" : "Bienvenidos"} · ${this.queue.length} ${this.queue.length === 1 ? "premio" : "premios"} por entregar</p>`;
+      } else if (this.phase === "finale") {
+        const { kings, best } = this.kings();
         body = `
           <div class="cer-rays" aria-hidden="true"></div>
           <p class="eyebrow cer-in">Fin de la ceremonia</p>
           <h2 class="cer-title cer-in" style="--d:150ms">Máximo ganador de la noche</h2>
-          <div class="cer-win-people cer-in ${kings.length > 1 ? "tie" : ""}" style="--d:500ms">${kings.map((k) => `<div class="cer-person">${laureled(k, "xxl")}<strong class="gold">${esc(k.name)}</strong></div>`).join("") || `<p class="cer-desc">Nadie. Literalmente nadie.</p>`}</div>
+          <div class="cer-win-people cer-in ${kings.length > 1 ? "tie" : ""} ${kings.length > 3 ? "many" : ""}" style="--d:500ms">${kings.map((k) => `<div class="cer-person">${laureled(k, "xxl")}<strong class="gold">${esc(k.name)}</strong>${aliasTag(k, "lg")}</div>`).join("") || `<p class="cer-desc">Nadie. Literalmente nadie.</p>`}</div>
           <p class="cer-desc cer-in" style="--d:900ms">${best} ${best === 1 ? "premio" : "premios"}. Gracias por asistir. Pijubix se retira con su corona.</p>`;
         setTimeout(() => { burst(innerWidth / 2, innerHeight * 0.45, 260); }, 700);
         setTimeout(() => { burst(innerWidth * 0.2, innerHeight * 0.3, 120); burst(innerWidth * 0.8, innerHeight * 0.3, 120); }, 1300);
@@ -955,7 +1282,7 @@
         } else if (this.phase === "nominees") {
           body = `${head}
             <p class="cer-sub cer-in" style="--d:200ms">Los nominados son</p>
-            <div class="cer-noms">${NOMS.map((n, i) => `<div class="cer-nom cer-in" style="--d:${350 + i * 260}ms">${portrait(n, "lg")}<span>${esc(n.name)}</span></div>`).join("")}</div>`;
+            <div class="cer-noms">${NOMS.map((n, i) => `<div class="cer-nom cer-in" style="--d:${350 + i * 260}ms">${portrait(n, "lg", true)}<span>${esc(n.name)}</span>${aliasTag(n, "sm")}</div>`).join("")}</div>`;
         } else if (this.phase === "drum") {
           body = `${head}
             <div class="cer-envelope cer-in" style="--d:100ms"><div class="ce-flap"></div><div class="ce-body"></div><div class="ce-seal">${SVG["trophy-mini"]}</div></div>
@@ -967,26 +1294,133 @@
             <p class="eyebrow cer-in">${esc(c.title)}</p>
             ${t.winners.length ? `
               ${t.winners.length > 1 ? `<span class="cer-tie cer-in" style="--d:200ms">Empate</span>` : ""}
-              <div class="cer-win-people ${t.winners.length > 1 ? "tie" : ""}">${t.winners.map((w, i) => `<div class="cer-person win-pop" style="--d:${i * 150}ms">${laureled(byId[w], "xxl")}<strong class="gold">${esc(byId[w].name)}</strong></div>`).join("")}</div>
+              <div class="cer-win-people ${t.winners.length > 1 ? "tie" : ""} ${t.winners.length > 3 ? "many" : ""}">${t.winners.map((w, i) => `<div class="cer-person win-pop" style="--d:${i * 150}ms">${laureled(byId[w], "xxl")}<strong class="gold">${esc(byId[w].name)}</strong>${aliasTag(byId[w], "lg")}</div>`).join("")}</div>
               <p class="cer-desc cer-in" style="--d:900ms">${t.winners.length > 1 ? "Empate · premio compartido · " : ""}${t.max} ${t.max === 1 ? "voto" : "votos"} de ${t.total}</p>`
             : `<h2 class="cer-title cer-in">Premio desierto</h2><p class="cer-desc cer-in" style="--d:300ms">Nadie votó en esta categoría. El jurado está decepcionado.</p>`}`;
           if (t.winners.length) setTimeout(() => burst(innerWidth / 2, innerHeight * 0.42, 220), 350);
         }
       }
 
-      const progress = this.queue.length ? `${Math.min(this.i + 1, this.queue.length)} / ${this.queue.length}` : "";
+      const progress = this.queue.length && this.phase !== "welcome" ? `${Math.min(this.i + 1, this.queue.length)} / ${this.queue.length}` : "";
+      const hint = this.phase === "finale" ? "Clic para cerrar" : this.phase === "drum" ? "Abriendo el sobre…" : "Clic, espacio o → para continuar · ← para volver";
       this.el.innerHTML = `
         <div class="cer-spot" aria-hidden="true"></div>
         <div class="cer-stage phase-${this.phase}">${body}</div>
         <div class="cer-bar">
-          <span>${this.phase === "finale" ? "Clic para cerrar" : this.phase === "drum" ? "Abriendo el sobre…" : "Clic, espacio o → para continuar"}</span>
+          <span>${hint}</span>
           <span>${progress}</span>
-          <button class="cer-x" type="button">Salir · Esc</button>
+          <span class="cer-tools">
+            <button class="cer-x" type="button" data-c="sfx">Sonido</button>
+            <button class="cer-x" type="button" data-c="voice">Voz</button>
+            <button class="cer-x" type="button" data-c="close">Salir · Esc</button>
+          </span>
         </div>`;
-      $(".cer-x", this.el).addEventListener("click", (e) => { e.stopPropagation(); this.close(); });
+      this.tools();
+      $$("[data-c]", this.el).forEach((b) => b.addEventListener("click", (e) => { e.stopPropagation(); b.blur(); this.command(b.dataset.c); }));
       this.el.onclick = () => this.next();
+      this.broadcast();
     }
   };
+
+  /* =======================================================
+     VENTANA DEL PRESENTADOR (notas + controles)
+     ======================================================= */
+  let presenterUpdate = null;
+  let presClock = null;
+  const PHASE_LABEL = { intro: "Presentación", nominees: "Nominados", drum: "Redoble", winner: "Ganador" };
+
+  function viewPresenter() {
+    app.innerHTML = `
+    <section class="pres">
+      <header class="pres-head">
+        <div class="pres-brand"><img src="${IMG.mascot}" alt=""><span>Pijubix <b>Awards</b> · Notas del presentador</span></div>
+        <div class="pres-meta"><span class="pres-status" data-status>Esperando la pantalla…</span><span class="pres-clock" data-clock>00:00</span></div>
+      </header>
+      <div class="pres-main">
+        <article class="pres-script">
+          <div class="pres-step" data-step>Sin conexión</div>
+          <h2 class="pres-title" data-title>Esperando la ceremonia</h2>
+          <p class="pres-say" data-say>Inicia la ceremonia en la otra ventana con <b>Admin → Iniciar con modo presentador</b>. Esta ventana se conecta sola y aquí aparecerá lo que tienes que decir.</p>
+          <p class="pres-cue" data-cue>La pantalla de la ceremonia y esta ventana deben estar en el mismo navegador y la misma computadora.</p>
+        </article>
+        <aside class="pres-side">
+          <div class="pres-box"><small>En pantalla ahora</small><b data-screen>—</b></div>
+          <div class="pres-box secret" data-secretbox hidden><small>Ganador · solo lo ves tú</small><b data-secret></b></div>
+          <div class="pres-box"><small>Lo siguiente</small><b data-next>—</b></div>
+          <div class="pres-progress"><span data-bar></span></div>
+          <p class="pres-keys">Teclado o clicker: → / Av Pág = siguiente · ← / Re Pág = anterior</p>
+        </aside>
+      </div>
+      <footer class="pres-controls">
+        <button class="btn ghost" data-cmd="prev">◀ Anterior</button>
+        <button class="btn gold lg" data-cmd="next">Siguiente ▶</button>
+        <span class="pres-toggles">
+          <button class="btn ghost sm" data-cmd="sfx">Sonido</button>
+          <button class="btn ghost sm" data-cmd="voice">Voz</button>
+          <button class="btn ghost sm" data-cmd="close">Terminar</button>
+        </span>
+      </footer>
+    </section>`;
+    const q = (k) => $(`[data-${k}]`, app);
+    let t0 = 0;
+    clearInterval(presClock);
+    presClock = setInterval(() => {
+      if (!t0 || !q("clock")) return;
+      const s = Math.floor((Date.now() - t0) / 1000);
+      q("clock").textContent = `${pad(Math.floor(s / 60))}:${pad(s % 60)}`;
+    }, 1000);
+    presenterUpdate = (msg) => {
+      const st = q("status");
+      if (!st) return;
+      if (msg.t === "closed") {
+        st.textContent = "Ceremonia cerrada";
+        st.classList.remove("live");
+        q("step").textContent = "Fin";
+        q("title").textContent = "La ceremonia terminó";
+        q("say").innerHTML = "Puedes cerrar esta ventana. Si la vuelves a iniciar desde Admin, se conecta sola.";
+        q("cue").textContent = "";
+        q("secretbox").hidden = true;
+        return;
+      }
+      const s = msg.s;
+      t0 = s.t0;
+      st.textContent = "Conectado a la pantalla";
+      st.classList.add("live");
+      q("step").textContent = s.phase === "welcome" ? "Apertura" : s.phase === "finale" ? "Cierre" : `Categoría ${pad(s.num)} de ${pad(s.total)} · ${PHASE_LABEL[s.phase] || ""}`;
+      q("title").textContent = s.title;
+      q("say").innerHTML = s.say;
+      q("cue").textContent = s.cue || "";
+      q("screen").textContent = s.screen;
+      q("next").innerHTML = s.next || "—";
+      q("secretbox").hidden = !s.secret;
+      q("secret").innerHTML = s.secret || "";
+      const done = s.phase === "finale" ? s.count : s.i + (s.phase === "winner" ? 1 : 0);
+      q("bar").style.width = `${Math.round((done / Math.max(1, s.count)) * 100)}%`;
+      const sfx = $("[data-cmd=sfx]", app), voice = $("[data-cmd=voice]", app), nx = $("[data-cmd=next]", app);
+      sfx.textContent = `Sonido: ${s.sfx ? "sí" : "no"}`;
+      sfx.classList.toggle("off", !s.sfx);
+      voice.textContent = `Voz: ${s.voice ? "sí" : "no"}`;
+      voice.classList.toggle("off", !s.voice);
+      nx.textContent = s.phase === "finale" ? "Terminar ▶" : s.phase === "nominees" ? "Abrir el sobre ▶" : s.busy ? "Abriendo…" : "Siguiente ▶";
+      nx.disabled = !!s.busy;
+    };
+    $$("[data-cmd]", app).forEach((b) => b.addEventListener("click", () => { b.blur(); Show.send({ t: "cmd", cmd: b.dataset.cmd }); }));
+    if (!Show.ch) q("cue").textContent = "Este navegador no permite conectar las dos ventanas. Usa Chrome o Edge.";
+    Show.send({ t: "hello" });
+  }
+
+  addEventListener("keydown", (e) => {
+    if (!document.body.classList.contains("presenter-mode")) return;
+    if (NEXT_KEYS.includes(e.key)) { e.preventDefault(); Show.send({ t: "cmd", cmd: "next" }); }
+    else if (PREV_KEYS.includes(e.key)) { e.preventDefault(); Show.send({ t: "cmd", cmd: "prev" }); }
+  });
+
+  Show.listen((m) => {
+    if (!m) return;
+    if (m.t === "cmd" && Ceremony.active) Ceremony.command(m.cmd);
+    else if (m.t === "hello" && Ceremony.active) Ceremony.broadcast();
+    else if ((m.t === "state" || m.t === "closed") && presenterUpdate) presenterUpdate(m);
+  });
 
   function errorView(e) {
     app.innerHTML = `
@@ -1001,12 +1435,14 @@
   /* =======================================================
      ROUTER
      ======================================================= */
-  const routes = { "": viewHome, votar: viewVote, resultados: viewResults, admin: viewAdmin };
+  const routes = { "": viewHome, votar: viewVote, resultados: viewResults, admin: viewAdmin, presentador: viewPresenter };
   function route() {
     const key = location.hash.replace(/^#\/?/, "").split("/")[0];
     if (!(key in routes)) { if (location.hash && !location.hash.startsWith("#/")) return; }
     stopPoll();
     clearInterval(cdTimer);
+    document.body.classList.toggle("presenter-mode", key === "presentador");
+    if (key !== "presentador") { presenterUpdate = null; clearInterval(presClock); }
     const view = routes[key] || viewHome;
     $$(".nav-links a").forEach((a) => a.classList.toggle("active", a.dataset.route === (routes[key] ? key : "")));
     const run = () => { window.scrollTo(0, 0); view(); };

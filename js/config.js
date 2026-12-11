@@ -15,17 +15,17 @@ window.AWARDS_CONFIG = {
   // Base de datos compartida (Firebase Realtime Database).
   // Vacío = modo demo: los votos solo se guardan en este navegador.
   // Ejemplo: "https://premios-grupo-default-rtdb.firebaseio.com"
-  firebaseDbUrl: "",
+  firebaseDbUrl: "https://pijubix-awards-default-rtdb.firebaseio.com",
   dbNamespace: "pijubix-2026",
 
-  // Para poner fotos: guárdalas en /img y escribe la ruta, ej. "img/marcos.jpg"
+  // Fotos: van en /img (cuadradas). alias = apodo que se muestra debajo del nombre.
   nominees: [
-    { id: "marcos",    name: "Marcos Mojica",         photo: "" },
-    { id: "sebastian", name: "Sebastián López",       photo: "" },
-    { id: "brian",     name: "Brian Hurtado",         photo: "" },
-    { id: "brandol",   name: "Brandol Branda",        photo: "" },
-    { id: "jose",      name: "José",                  photo: "" },   // falta el apellido
-    { id: "david",     name: "David Villarreal",      photo: "" }
+    { id: "marcos",    name: "Marcos Mojica",    alias: "El Chino",           photo: "img/marcos.webp" },
+    { id: "sebastian", name: "Sebastián López",  alias: "Negro",              photo: "img/sebastian.webp" },
+    { id: "brian",     name: "Bryan Hurtado",    alias: "Indu vende sábana",  photo: "img/brian.webp" },
+    { id: "brandol",   name: "Brandol Branda",   alias: "John Cenando",       photo: "img/brandol.webp" },
+    { id: "jose",      name: "José",             alias: "El Otaku Virgen",    photo: "img/jose.webp" },   // falta el apellido
+    { id: "david",     name: "David Villarreal", alias: "El Cachondo",        photo: "img/david.webp" }
   ],
 
   groups: [
